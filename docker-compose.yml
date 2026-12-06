@@ -1,11 +1,9 @@
-version: '3.8'
-
 networks:
   proxy-network:
     driver: bridge
 
 services:
-  # -------------------- Immich (Photo Management) --------------------
+  # -------------------- Immich --------------------
   immich-server:
     container_name: immich_server
     image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
@@ -16,9 +14,11 @@ services:
       - /etc/localtime:/etc/localtime:ro
     env_file:
       - .env
-    depends_on:
-      - redis
-      - database
+    depends_on:                    # FIX: don't race the DB
+      redis:
+        condition: service_started
+      database:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - proxy-network
@@ -43,33 +43,43 @@ services:
 
   database:
     container_name: immich_postgres
-    image: tensorchord/pgvecto-rs:pg14-v0.2.0
+    # FIX: official Immich image (VectorChord + pgvector), not tensorchord/pgvecto-rs
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_USER: ${DB_USERNAME}
       POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+      # DB_STORAGE_TYPE: 'HDD'
     volumes:
       - ${DB_DATA_LOCATION}:/var/lib/postgresql/data
+    shm_size: 128mb                # FIX: Postgres shared memory
+    healthcheck:                   # FIX: gate immich-server on DB readiness
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
     networks:
       - proxy-network
 
-  # -------------------- Nginx Proxy Manager (Reverse Proxy) --------------------
+  # -------------------- Nginx Proxy Manager --------------------
   nginx-proxy-manager:
     container_name: nginx-proxy-manager
     image: jc21/nginx-proxy-manager:latest
     restart: unless-stopped
     ports:
-      - '80:80'   # HTTP Traffic
-      - '81:81'   # Admin UI
-      - '443:443' # HTTPS Traffic
+      - '80:80'
+      - '81:81'
+      - '443:443'
     volumes:
       - ./nginx-proxy-manager/data:/data
       - ./nginx-proxy-manager/letsencrypt:/etc/letsencrypt
     networks:
       - proxy-network
 
-  # -------------------- Nextcloud (Cloud Storage) --------------------
+  # -------------------- Nextcloud --------------------
   nextcloud-db:
     container_name: nextcloud-db
     image: mariadb:10.11
@@ -97,14 +107,14 @@ services:
     image: nextcloud:latest
     restart: unless-stopped
     ports:
-      - "8080:80" # Map to a different port to avoid conflict with NPM's port 80
+      - "8080:80"
     depends_on:
       - nextcloud-db
       - nextcloud-redis
     volumes:
       - ./nextcloud/html:/var/www/html
       - ./nextcloud/config:/var/www/html/config
-      - ./nextcloud/data:/var/www/html/data # Your actual Nextcloud files
+      - ./nextcloud/data:/var/www/html/data
     environment:
       - MYSQL_HOST=nextcloud-db
       - MYSQL_DATABASE=nextcloud
@@ -115,31 +125,31 @@ services:
     networks:
       - proxy-network
 
-  # -------------------- Jellyfin (Media Server) --------------------
+  # -------------------- Jellyfin --------------------
   jellyfin:
     container_name: jellyfin
     image: jellyfin/jellyfin
     restart: unless-stopped
     ports:
-      - "8096:8096/tcp" # HTTP port
+      - "8096:8096/tcp"
     volumes:
       - ./jellyfin/config:/config
       - ./jellyfin/cache:/cache
-      - /path/to/your/media:/media # IMPORTANT: Change this to your media library path
-    # environment:
-    #   - JELLYFIN_PublishedServerUrl=http://your-domain.com # Optional
+      - ${MEDIA_LOCATION}:/media  # FIX: was /path/to/your/media
     networks:
       - proxy-network
 
-  # -------------------- Glance (Dashboard) --------------------
+  # -------------------- Glance --------------------
   glance:
     container_name: glance
     image: glanceapp/glance
     restart: unless-stopped
     ports:
-      - "8081:8080" # Map to 8081 to avoid conflict
+      - "4023:8080"
     volumes:
-      - ./glance/config:/app/config
+      - ./glance/config:/app/config  # FIX: must contain a glance.yml with `pages:`
+      - ./glance/assets:/app/assets
+      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - proxy-network
 

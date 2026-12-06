@@ -1,0 +1,20 @@
+services:
+  hometube:
+    image: ghcr.io/egalitarianmonkey/hometube:latest
+    restart: unless-stopped
+    volumes:
+      - /home/bingus/docker-stack/jellyfin/media/yt:/data/videos
+      - /config/cookies/www.youtube.com_cookies.txt:/config/youtube_cookies.txt
+    environment:
+      - TZ=Europe/Paris
+      - VIDEO_QUALITY_MAX=1080
+      - YOUTUBE_COOKIES_FILE_PATH=/config/youtube_cookies.txt
+    networks:
+      - proxy-network
+
+networks:
+  proxy-network:
+    external: true 
+    name: docker-stack_proxy-network
+
+
